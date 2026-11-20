@@ -355,6 +355,7 @@ def test_all_golds_score_as_answers():
         ("HuggingFaceH4--aime_2024", aime_hmmt_base.aime_gold, lambda a: str(int(a))),
         ("MathArena--aime_2026", aime_hmmt_base.aime_gold, lambda a: str(int(a))),
         ("MathArena--hmmt_feb_2026", aime_hmmt_base.hmmt_gold, lambda a: str(a)),
+        ("MathArena--hmmt_nov_2025", aime_hmmt_base.hmmt_gold, lambda a: str(a)),
     ]:
         files = glob.glob(f"/e/scratch/trustllm-eu/wang55/titan_eval/.cache/huggingface/hub/datasets--{repo}/snapshots/*/**/*.parquet", recursive=True)
         if not files:
@@ -383,7 +384,7 @@ def test_math_stop_strings_cut_a_new_problem_not_the_models_own_heading():
         "Solution: Problem: " + answer,  # mid-line
     )
     for config in aime_hmmt_base.TASKS_TABLE:
-        assert config.version == (2 if config.name in ("aime26_base", "hmmt_feb_2026_base") else 1) and list(config.stop_sequence) == ["\nProblem:", "\nSolve the following math problem"], config.name
+        assert config.version == (2 if config.name in ("aime26_base", "hmmt_feb_2026_base", "hmmt_nov_2025_base") else 1) and list(config.stop_sequence) == ["\nProblem:", "\nSolve the following math problem"], config.name
         stops = list(config.stop_sequence)
         assert _cut_at_stop(heading, version_0) != heading  # what the old stops did
         assert _cut_at_stop(heading, stops) == heading, config.name
@@ -445,8 +446,26 @@ def test_registered_names_and_expansions():
     hmmt = Registry(tasks="hmmt_feb_2026_base|0").load_tasks()["hmmt_feb_2026_base|0"]
     assert max(hmmt.num_samples) == 32 and hmmt.generation_size == 32768 and configs["hmmt_feb_2026_base"].version == 2
     assert configs["hmmt_feb_2026_base"].metrics[0].metric_name == ["pass@1", "pass@8", "pass@32"]
+    # owner 11-20: HMMT Nov 2025 base = the same protocol again
+    nov = Registry(tasks="hmmt_nov_2025_base|0").load_tasks()["hmmt_nov_2025_base|0"]
+    assert max(nov.num_samples) == 32 and nov.generation_size == 32768 and configs["hmmt_nov_2025_base"].version == 2
+    assert configs["hmmt_nov_2025_base"].metrics[0].metric_name == ["pass@1", "pass@8", "pass@32"]
+    assert configs["hmmt_nov_2025_base"].hf_revision == "118dbfb45c4c9467c672268ed55166642897aa46" and configs["hmmt_nov_2025_base"].hf_repo == "MathArena/hmmt_nov_2025"
     other = Registry(tasks="aime24_base|0").load_tasks()["aime24_base|0"]
     assert max(other.num_samples) == 10 and other.generation_size == 4096, "AIME 24 / 25 keep the old protocol (out of the base suite)"
+
+
+def test_hmmt_nov_2025_base_prompt_strips_the_problem_and_the_other_tasks_do_not():
+    """15 of the 30 Nov 2025 problems end in a newline: the template (one blank line before "Solution:") holds only for the stripped problem; the older tasks keep the stored text."""
+    configs = {c.name: c for c in aime_hmmt_base.TASKS_TABLE}
+    line = {"problem": "Compute $1+1$.\n", "answer": "2", "problem_idx": 7}
+    nov = configs["hmmt_nov_2025_base"].prompt_function(line, "t")
+    assert nov.query == aime_hmmt_base.PROMPT_TEMPLATE.format(problem="Compute $1+1$.") and "\n\n\n" not in nov.query
+    assert nov.query.endswith("Problem:\nCompute $1+1$.\n\nSolution:") and nov.choices == ["$2$"] and nov.gold_index == 0 and nov.specific == {"problem_idx": 7}
+    feb = configs["hmmt_feb_2026_base"].prompt_function(line, "t")
+    assert feb.query.endswith("Problem:\nCompute $1+1$.\n\n\nSolution:"), "hmmt_feb_2026_base is unchanged (stored results)"
+    clean = {"problem": "Compute $1+1$.", "answer": "2", "problem_idx": 7}
+    assert configs["hmmt_nov_2025_base"].prompt_function(clean, "t").query == configs["hmmt_feb_2026_base"].prompt_function(clean, "t").query
 
 
 if __name__ == "__main__":

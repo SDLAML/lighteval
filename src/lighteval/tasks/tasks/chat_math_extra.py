@@ -22,16 +22,16 @@
 
 """
 name:
-Chat math extras (titan_eval, post-trained models): GSM8K, OlympiadBench (English text math), HMMT Feb 2025, Fusion Aya Math (4 languages)
+Chat math extras (titan_eval, post-trained models): GSM8K, OlympiadBench (English text math), HMMT Feb 2025, HMMT Nov 2025, Fusion Aya Math (4 languages)
 
 dataset:
-openai/gsm8k, Hothan/OlympiadBench, MathArena/hmmt_feb_2025, tiny-aya-math-edition/fusion-aya-math-bench
+openai/gsm8k, Hothan/OlympiadBench, MathArena/hmmt_feb_2025, MathArena/hmmt_nov_2025, tiny-aya-math-edition/fusion-aya-math-bench
 
 abstract:
 Chat twins of the math tasks, same protocol as math_500_chat / aime24_chat (tasks/chat_evals.py): the chat template and thinking switch
 come from the model's settings, 0-shot instruction prompt with the boxed-answer format, the scored text is what follows the LAST </think>
 (an unclosed block gives no answer), `\\boxed{}` strict and lenient numbers, pass@k over the samples (chat_metrics.chat_math_metric).
-Samples per prompt: GSM8K 1, OlympiadBench 4, HMMT Feb 2025 32, Fusion Aya Math 4 (the task's default; the run's gen.n replaces it).
+Samples per prompt: GSM8K 1, OlympiadBench 4, HMMT Feb 2025 32, HMMT Nov 2025 32, Fusion Aya Math 4 (the task's default; the run's gen.n replaces it).
 The gold of every math task is read by the same rules as the base task: GSM8K = the number after "####" (commas removed), Fusion Aya
 Math = its `fusion_aya_gold` (bare comma lists and tuples written as $...$, see tasks/multilingual/tasks/fusion_aya_math.py).
 
@@ -53,7 +53,7 @@ from lighteval.tasks.multilingual.tasks.fusion_aya_math import _LANGUAGES as FUS
 from lighteval.tasks.multilingual.tasks.fusion_aya_math import _REVISION as FUSION_REVISION
 from lighteval.tasks.multilingual.tasks.fusion_aya_math import fusion_aya_gold
 from lighteval.tasks.requests import Doc
-from lighteval.tasks.tasks.chat_evals import BUDGET, MATH_PROMPT, N_AIME, N_MATH500, _hmmt_gold
+from lighteval.tasks.tasks.chat_evals import BUDGET, MATH_PROMPT, N_AIME, N_MATH500, _hmmt_gold, _math_cfg
 
 
 N_GSM8K = 1
@@ -115,6 +115,9 @@ TASKS_TABLE = [
          olympiad_chat_prompt, N_OLYMPIAD),
     _cfg("hmmt_feb_2025_chat", "MathArena/hmmt_feb_2025", "default", "6fdc4277120810ff75aa22d2d5489b91f7a262a1", "train",
          hmmt_2025_chat_prompt, N_AIME),
+    # owner 11-20: HMMT November 2025 = hmmt_feb_2026_chat's protocol and prompt (chat_evals._math_cfg: the same prompt text, n = 32, 32,768 tokens, no stop)
+    _math_cfg("hmmt_nov_2025_chat", "MathArena/hmmt_nov_2025", "118dbfb45c4c9467c672268ed55166642897aa46", N_AIME,
+              lambda l: _hmmt_gold(l["answer"]), lambda l: {"problem_idx": l["problem_idx"]}),
 ] + [
     _cfg(f"fusion_aya_math_chat:{language.value}", "tiny-aya-math-edition/fusion-aya-math-bench", standardize_tag(language.value),
          FUSION_REVISION, "benchmark", fusion_chat_prompt, N_FUSION)

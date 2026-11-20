@@ -1,9 +1,9 @@
 """
 name:
-AIME 2024 / 2025 / 2026 and HMMT February 2026, base-model protocol (n = 10 samples, pass@1 and pass@10)
+AIME 2024 / 2025 / 2026, HMMT February 2026 and HMMT November 2025, base-model protocol (n = 10 samples, pass@1 and pass@10; aime26 / hmmt: 32 samples)
 
 dataset:
-HuggingFaceH4/aime_2024, yentinglin/aime_2025, MathArena/aime_2026, MathArena/hmmt_feb_2026
+HuggingFaceH4/aime_2024, yentinglin/aime_2025, MathArena/aime_2026, MathArena/hmmt_feb_2026, MathArena/hmmt_nov_2025
 
 abstract:
 Competition math (30 / 30 / 30 AIME problems with integer answers 0-999, 33 HMMT problems with LaTeX answers), 0-shot, in the
@@ -124,20 +124,23 @@ def hmmt_gold(answer) -> str:
     return f"${answer}$"
 
 
-def math_base_prompt(line, task_name: str = None, *, gold_of, specific_of):
+def math_base_prompt(line, task_name: str = None, *, gold_of, specific_of, strip=False):
+    # strip=True (hmmt_nov_2025_base only): 15 of the 30 problems of MathArena/hmmt_nov_2025 end in "\n", which would put TWO blank lines before "Solution:"
+    # (the template has one); the other tasks keep the problem as stored (hmmt_feb_2026: 2 of 33 end in "\n", unchanged: stored results exist)
+    problem = line["problem"].strip() if strip else line["problem"]
     return Doc(
         task_name=task_name,
-        query=PROMPT_TEMPLATE.format(problem=line["problem"]),
+        query=PROMPT_TEMPLATE.format(problem=problem),
         choices=[gold_of(line["answer"])],
         gold_index=0,
         specific=specific_of(line),
     )
 
 
-def _config(name, repo, revision, gold_of, specific_of, *, metric=None, max_new_tokens=MAX_NEW_TOKENS, version=TASK_VERSION):
+def _config(name, repo, revision, gold_of, specific_of, *, metric=None, max_new_tokens=MAX_NEW_TOKENS, version=TASK_VERSION, strip=False):
     return LightevalTaskConfig(
         name=name,
-        prompt_function=partial(math_base_prompt, gold_of=gold_of, specific_of=specific_of),
+        prompt_function=partial(math_base_prompt, gold_of=gold_of, specific_of=specific_of, strip=strip),
         hf_repo=repo,
         hf_subset="default",
         hf_revision=revision,
@@ -172,4 +175,7 @@ TASKS_TABLE = [
     # owner 11-18: same protocol as aime26_base (32 samples, pass@1/8/32, 32,768 tokens); out of the base suite, run by name
     _config("hmmt_feb_2026_base", "MathArena/hmmt_feb_2026", "589a53fe152febc0f4f99f3e561007bf8da8e664", hmmt_gold, _matharena_specific,
             metric=pass_at_metric(AIME26_N, AIME26_KS), max_new_tokens=AIME26_MAX_NEW_TOKENS, version=AIME26_VERSION),
+    # owner 11-20: HMMT November 2025 (MathArena/hmmt_nov_2025, 30 problems), exactly the protocol of hmmt_feb_2026_base / aime26_base
+    _config("hmmt_nov_2025_base", "MathArena/hmmt_nov_2025", "118dbfb45c4c9467c672268ed55166642897aa46", hmmt_gold, _matharena_specific,
+            metric=pass_at_metric(AIME26_N, AIME26_KS), max_new_tokens=AIME26_MAX_NEW_TOKENS, version=AIME26_VERSION, strip=True),
 ]

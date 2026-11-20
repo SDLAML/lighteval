@@ -63,6 +63,27 @@ def test_samples_per_prompt():
     assert _cfg("gsm8k_chat").metrics[0].sample_level_fn.num_samples() == 1
     assert _cfg("olympiadbench_chat").metrics[0].sample_level_fn.num_samples() == 4
     assert _cfg("hmmt_feb_2025_chat").metrics[0].sample_level_fn.num_samples() == 32
+    assert _cfg("hmmt_nov_2025_chat").metrics[0].sample_level_fn.num_samples() == 32
+
+
+def test_hmmt_nov_2025_chat_is_the_protocol_of_hmmt_feb_2026_chat():
+    """owner 11-20: same prompt text, same scorer, same n and budget as hmmt_feb_2026_chat (tasks/chat_evals.py); only the dataset differs."""
+    from lighteval.tasks.tasks import chat_evals
+
+    nov = _cfg("hmmt_nov_2025_chat")
+    feb = next(c for c in chat_evals.TASKS_TABLE if c.name == "hmmt_feb_2026_chat")
+    assert (nov.hf_repo, nov.hf_revision, nov.hf_subset, list(nov.evaluation_splits)) == ("MathArena/hmmt_nov_2025", "118dbfb45c4c9467c672268ed55166642897aa46", "default", ["train"])
+    assert (nov.generation_size, list(nov.stop_sequence), nov.version) == (feb.generation_size, list(feb.stop_sequence), feb.version) == (32768, [], 0)
+    assert nov.metrics[0].metric_name == feb.metrics[0].metric_name == ["avg@n", "avg@n_lenient", "pass@2", "pass@4", "pass@8", "pass@16", "pass@32"]
+    line = {"problem": "  Compute $1+1$.\n", "answer": "\\frac{1}{91}", "problem_idx": 3}
+    d_nov, d_feb = nov.prompt_function(line, "t"), feb.prompt_function(line, "t")
+    assert d_nov.query == d_feb.query == chat_evals.MATH_PROMPT.format(problem="Compute $1+1$.") and d_nov.query.endswith("Compute $1+1$.")
+    assert d_nov.choices == d_feb.choices == ["$\\frac{1}{91}$"] and d_nov.gold_index == 0 and d_nov.instruction is None
+    assert d_nov.specific == {"problem_idx": 3}
+    assert _score("hmmt_nov_2025_chat", line, "so \\boxed{\\frac{1}{91}}")["avg@n"] == 1.0
+    assert _score("hmmt_nov_2025_chat", line, "so \\boxed{1/91}")["avg@n"] == 1.0, "the same value in another form"
+    assert _score("hmmt_nov_2025_chat", line, "so \\boxed{\\frac{1}{92}}")["avg@n"] == 0.0
+    assert _score("hmmt_nov_2025_chat", line, "the answer is 1/91")["avg@n"] == 0.0, "strict: a \\boxed answer is required"
 
 
 if __name__ == "__main__":
