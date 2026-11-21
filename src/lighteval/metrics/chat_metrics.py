@@ -240,6 +240,41 @@ def chat_math_metric(n: int) -> SampleLevelMetricGrouping:
     return _grouping(n, _math_scores(_math_extractor()), ("avg@n", "avg@n_lenient"))
 
 
+# Global PIQA, generation protocol of the paper (arXiv 2510.24081, section 5.1 / Appendix G, Figure 8), as implemented in EleutherAI/lm-evaluation-harness
+# `lm_eval/tasks/global_piqa/nonparallel_generation/_template` (commit f8594275c0ba, "update global piqa (#3816)", 2026-06-02): the reply is read with the template's
+# `strict_match` regex, group_select -1 (the LAST match of the reply; take_first), and the extracted letter is compared with the gold letter by exact match (ignore_case, ignore_punctuation).
+# Copied verbatim (the three alternatives: "The best / final answer ...", "answer: ...", "\\boxed{X}"; `[^A-B]*` lets anything but a capital A or B stand between the anchor and the letter).
+_PIQA_OFFICIAL = re.compile(r"[Tt]he (?:[Bb]est [Aa]nswer|[Ff]inal [Aa]nswer|[Aa]nswer)[^A-B]*([A-B])|[Aa]nswer\s*:[^A-B]*([A-B])|\\boxed\{([A-B])\}")
+
+
+def piqa_official_letter(pred: str) -> str | None:
+    """The letter the official Global PIQA reader takes from a reply: the first non-empty group of the LAST regex match, None when there is no match (the harness' fallback "[invalid]" is never a letter)."""
+    matches = _PIQA_OFFICIAL.findall(pred or "")
+    if not matches:
+        return None
+    return next((g for g in matches[-1] if g), None)
+
+
+def _piqa_scores(unanchored: MultilingualExtractiveMatchMetric) -> Callable[[Doc, str], dict[str, float]]:
+    def score(doc: Doc, pred: str) -> dict[str, float]:
+        if not pred or not pred.strip():
+            return {"acc": 0.0, "acc_anchored": 0.0, "acc_unanchored": 0.0}
+        gold = doc.choices[doc.gold_index if isinstance(doc.gold_index, int) else doc.gold_index[0]]
+        off = 1.0 if piqa_official_letter(pred) == gold else 0.0
+        anch = 1.0 if anchored_letter(pred, len(doc.choices)) == gold else 0.0       # the reader of the other chat letter tasks (hedge = no answer, last anchored line)
+        u = 1.0 if (off == 1.0 or anch == 1.0) else float(unanchored.compute(doc, ModelResponse(text=[pred])))
+        return {"acc": off, "acc_anchored": anch, "acc_unanchored": u}
+
+    return score
+
+
+def chat_piqa_metric(n: int) -> SampleLevelMetricGrouping:
+    """Global PIQA chat: acc (the paper's / harness' official reader, `piqa_official_letter`; the headline), acc_anchored (the anchored reader of the other chat letter tasks:
+    a hedge such as "A or B" is no answer; diagnostic), acc_unanchored (any letter; diagnostic), pass@k over `acc`. n = default samples."""
+    s = _piqa_scores(_letters_extractor())
+    return _grouping(n, s, ("acc", "acc_anchored", "acc_unanchored"))
+
+
 def chat_choice_metric(n: int, localized: bool = False) -> SampleLevelMetricGrouping:
     """acc (anchored letter), acc_unanchored (any letter: diagnostic), pass@k over the anchored scores. n = default samples. `localized`: also read the localised answer words (MMMLU)."""
     return _grouping(n, _choice_scores(_letters_extractor(), localized), ("acc", "acc_unanchored"))
