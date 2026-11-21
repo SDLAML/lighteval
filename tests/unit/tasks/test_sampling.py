@@ -11,6 +11,7 @@ from unittest import mock
 from datasets import Dataset, DatasetDict
 
 from lighteval.tasks.sampling import ENV_SAMPLE_PER_GROUP, SeededSubset, apply_dataset_filter, sample_per_group, subset_filter
+from lighteval.tasks.tasks import chat_global_piqa as cgp
 from lighteval.tasks.tasks import chat_math2 as cm2
 from lighteval.tasks.tasks import chat_multilingual as cmu
 from lighteval.tasks.tasks import chat_polymath as cp
@@ -94,7 +95,7 @@ def test_gsm_limit_is_the_official_rule():
 
 def test_default_is_the_full_set_for_every_supporting_task():
     with env(None):
-        tables = cm2._build_tasks(), cmu._build_tasks(), cp._build_tasks()
+        tables = cm2._build_tasks(), cmu._build_tasks(), cp._build_tasks(), cgp._build_tasks()
         for table in tables:
             for t in table:
                 assert t.hf_filter is None, f"{t.name}: a filter without the flag cuts the set"
@@ -113,12 +114,14 @@ def test_default_is_the_full_set_for_every_supporting_task():
 def test_flag_reaches_every_group():
     with env(7):
         for t in cm2._build_tasks():
-            if t.name.startswith(("omega_chat:", "mmlu_prox_chat:")):
+            if t.name.startswith(("omega_chat:", "mmlu_prox_chat:", "mmlu_prox_lite_chat:")):         # mmlu_prox_lite_chat (1a329b5, 11-14) shares the builder: the same flag, seed chat_math2-v1:mmlu_prox_lite:<lang>
                 assert isinstance(t.hf_filter, SeededSubset) and t.hf_filter.n == 7 and t.hf_filter.splits == (list(t.evaluation_splits)[0],), t.name
             else:
                 assert t.hf_filter is None, t.name                       # IMO-AnswerBench: no groups, no flag
         for t in cmu._build_tasks():
             assert isinstance(t.hf_filter, SeededSubset) and t.hf_filter.n == 7, t.name
+        for t in cgp._build_tasks():                                              # Global PIQA chat (966978a): one seeded subset per variety
+            assert isinstance(t.hf_filter, SeededSubset) and t.hf_filter.n == 7 and t.hf_filter.seed == f"chat_global_piqa-v1:{t.name.split(':', 1)[1]}", t.name
         for t in cp._build_tasks():
             if t.name.startswith(("polymath_chat:", "polymath_en_chat:", "mgsm_chat:")):
                 assert isinstance(t.hf_filter, SeededSubset) and t.hf_filter.n == 7, t.name
