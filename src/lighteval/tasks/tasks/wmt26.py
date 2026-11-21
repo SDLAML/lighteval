@@ -33,9 +33,12 @@ eng->deu, eng->ces, eng->jpn, eng->ekk, eng->isl, ces->deu, ces->vie, zho_Hans->
 are ASR transcripts of a video and are left out); 556 documents. A document is ONE prompt: the source text exactly as the file gives it (paragraphs on separate lines, HTML markup in most documents,
 a JSON file in the software domain). Reference = the human references `refA` (a professional translation) and `refPE` (a post-edit) of the file, whichever exist (both: 402 documents, refPE only: 106,
 refA only: 48); with two references the metric is MULTI-reference chrF (sacrebleu takes, per scored unit, the better of the references). The synthetic references of the repo are NOT used.
-  wmt26_chat:<direction>  the user message is the NeMo Skills prompt `multilingual/segment-translation` as in wmt24pp_chat ("Translate the following segment into {target_lang_name}, without
-                          additional explanation.\\n\\n{source}"; the target name is the one the file's own instruction uses: "German", "Czech", "Japanese", "Estonian", "Icelandic", "Vietnamese"), the
-                          document inserted raw. NOT the file's `prompt_instruction` (domain-specific; it asks to keep HTML / valid JSON): the owner asked for the WMT24++ prompt.
+  wmt26_chat:<direction>  the user message is the file's OWN `prompt_instruction` of the document ("You are a professional German translator ... Maintain the HTML formatting of the original source
+                          text. Please translate the following text into German (deu_Latn):": the default text-only instruction the WMT26 task gave the participants, adjusted per domain: news, edu, social,
+                          software (JSON) have their own; the task page: "it also contains `instruction` for LLMs that you may use as it is adjusted for each domain") + a blank line + the document
+                          raw (owner 11-21: the official protocol, not another harness's wording). Neither the page nor the repo says how instruction and text are joined, or whether the instruction is a system
+                          or a user message: one user message, joined by "\n\n", no system prompt, is OURS. The instruction asks to keep the HTML formatting (and, for software, to produce valid JSON that matches
+                          the input format, whose ```json fence lines the references keep): the answer is scored as written, nothing the reference keeps (tags, fence lines) is stripped from it.
                           Chat template, thinking switch and sampling from the run's model settings; scored text = after the LAST </think>. Metric `chrf`: see ChrFAligned.
   wmt26_base:<direction>  5-shot, plain text, no chat template, exactly the WMT24++ base format ("{Source language} phrase: {source}\\n{Target language} phrase:"), the shots = 5 held-out documents of
                           the SAME direction (the same source documents for the five eng->X directions), chosen by heldout_shots.select_shots (one per domain first) among the documents with at most
@@ -107,7 +110,7 @@ SHOT_IDS = {                    # base twin: the held-out source documents (the 
     **{k: ("116347734244780427", "24206", "116268860118205864", "ct24-cs.227736", "edu01897") for k in ("ces_deu", "ces_vie")},
     "zho_jpn": ("chinese.macao.34804", "jingji_guancha_bao-zh-01.54640", "chinese.macao.34742", "jingji_guancha_bao-zh-01.54637", "116254889552711997"),
 }
-CHAT_PROMPT = "Translate the following segment into {target_lang_name}, without additional explanation.\n\n{source}"        # nemo_skills/prompt/config/multilingual/segment-translation.yaml (as wmt24pp_chat)
+CHAT_JOIN = "\n\n"              # chat twin: the file's `prompt_instruction` + CHAT_JOIN + the document, ONE user message (neither the task page nor the repo says how they are joined: OURS)
 BASE_MAX_NEW_TOKENS = 4096      # the longest reference has 1,673 tokens (Qwen3.5 tokenizer, any reference); a degenerate answer is cut here
 N_REFS = 2                      # refA, refPE
 
@@ -153,7 +156,8 @@ def load_wmt26(direction: str):
     keep = []
     for r in _file_rows():
         if eligible(r, direction):
-            keep.append({"doc_id": r["doc_id"], "sid": source_id(r["doc_id"]), "domain": r["domain"], "src_text": r["src_text"], "refA": r["refs"].get("refA"), "refPE": r["refs"].get("refPE")})
+            keep.append({"doc_id": r["doc_id"], "sid": source_id(r["doc_id"]), "domain": r["domain"], "src_text": r["src_text"], "refA": r["refs"].get("refA"), "refPE": r["refs"].get("refPE"),
+                         "prompt_instruction": r["prompt_instruction"]})
     if len(keep) != DOC_COUNTS[direction]:
         raise ValueError(f"WMT26 {direction}: {len(keep)} documents, the pinned file has {DOC_COUNTS[direction]}")
     return DatasetDict({"train": Dataset.from_list(keep)})
@@ -164,8 +168,8 @@ def references(line) -> list[str]:
     return [line[k] for k in ("refA", "refPE") if line.get(k) and str(line[k]).strip()]
 
 
-def _check_row(line) -> list[str]:
-    for key in ("doc_id", "domain", "src_text"):
+def _check_row(line, need_instruction: bool = False) -> list[str]:
+    for key in ("doc_id", "domain", "src_text") + (("prompt_instruction",) if need_instruction else ()):
         if not line.get(key) or not str(line[key]).strip():
             raise ValueError(f"WMT26 document without {key!r}: {line}")
     refs = references(line)
@@ -188,8 +192,8 @@ def _specific(line, direction: str, refs: list[str]) -> dict:
 
 
 def chat_prompt(line, task_name: str = None, *, direction: str):
-    refs = _check_row(line)
-    query = CHAT_PROMPT.format(target_lang_name=DIRECTIONS[direction][3], source=line["src_text"])
+    refs = _check_row(line, need_instruction=True)
+    query = f"{line['prompt_instruction']}{CHAT_JOIN}{line['src_text']}"          # the official per-document instruction as the file gives it, then the document raw
     return Doc(task_name=task_name, query=query, choices=list(refs), gold_index=list(range(len(refs))), specific=_specific(line, direction, refs))
 
 
