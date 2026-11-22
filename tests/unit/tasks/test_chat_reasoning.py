@@ -57,7 +57,7 @@ def test_gpqa_main_chat_is_the_diamond_prompt_on_the_main_subset():
     t = next(t for t in chat_reasoning.TASKS_TABLE if t.name == "gpqa_main_chat")
     assert t.hf_subset == "gpqa_main" and t.hf_repo == "Idavidrein/gpqa"
     assert t.hf_revision == "83022cefff930aea54f654c0b282e74b9eeda5c6"
-    assert t.metrics[0].sample_level_fn.n == 8 and tuple(t.evaluation_splits) == ("train",)
+    assert t.metrics[0].sample_level_fn.n == 10 and tuple(t.evaluation_splits) == ("train",)
 
 
 def _bbh_doc(subset, target, input_text):

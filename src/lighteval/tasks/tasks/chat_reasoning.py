@@ -31,7 +31,7 @@ abstract:
 Chat twins of the knowledge multiple-choice tasks, built exactly like the chat tasks of chat_evals.py (0-shot, the model's chat template,
 the instruction "Answer: $LETTER" with "Think step by step before answering", the scored answer is the anchored "Answer: X" in the text
 after the LAST </think>). Subtasks: mmlu_chat:<subject> (57 subjects, macro mean). Metric: chat_metrics.chat_choice_metric.
-GPQA main uses the GPQA-Diamond prompt and the md5 option order of chat_evals.gpqa_chat_prompt, n = 8 samples per question.
+GPQA main uses the GPQA-Diamond prompt and the md5 option order of chat_evals.gpqa_chat_prompt, n = 10 samples per question (N_GPQA).
 
 languages:
 english

@@ -31,7 +31,7 @@ abstract:
 Instruction prompts, 0-shot, for models used through their chat template (the prompt text is the user message; the template, its system
 prompt and the thinking switch come from the run's model settings). Tasks are named `<name>_chat`; the base twins keep their names.
 The scored text is what follows the LAST </think> (run with --strict-reasoning: an unclosed block gives an empty answer). Samples per prompt:
-AIME / HMMT 32, GPQA-Diamond 8, MATH-500 4, the rest 1 (the task's default; the run's `num_samples` replaces it for the tasks that sample
+AIME / HMMT 32, GPQA-Diamond 10, MATH-500 4, the rest 1 (the task's default; the run's `num_samples` replaces it for the tasks that sample
 more than once). Token budget: `generation_size` is the default (32,768); runs set gen.max_new_tokens. Metrics: lighteval/metrics/chat_metrics.py
 (math: strict `\\boxed` avg@n, lenient avg@n_lenient, pass@k; multiple choice: anchored `Answer: X` acc, any-letter acc_unanchored, pass@k;
 IFEval / IFBench: the base checkers, strict and loose, prompt and instruction level).
@@ -67,7 +67,7 @@ logger = logging.getLogger(__name__)
 
 BUDGET = 32768          # default max new tokens (the run's gen.max_new_tokens replaces it)
 N_AIME = 32             # owner 11-13: avg@32 for AIME / HMMT (the Qwen3 report uses 64, "too much")
-N_GPQA = 8
+N_GPQA = 10             # owner 11-22: 10 samples per question, the Qwen3 report's GPQA n (arXiv 2505.09388 section 4.6)
 N_MATH500 = 4
 
 # ---------------------------------------------------------------------------------------------------------- math

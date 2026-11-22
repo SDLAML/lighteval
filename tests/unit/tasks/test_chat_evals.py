@@ -235,7 +235,7 @@ def test_default_sample_counts():
     from lighteval.tasks.registry import Registry
     tasks = Registry(tasks="aime24_chat|0,aime25_chat|0,aime26_chat|0,hmmt_feb_2026_chat|0,math_500_chat|0,gpqa_diamond_chat|0,mmlu_pro_chat|0,ifeval_chat|0,ifbench_chat|0").load_tasks()
     got = {k.split("|")[0]: max(t.num_samples) for k, t in tasks.items()}
-    assert got == {"aime24_chat": 32, "aime25_chat": 32, "aime26_chat": 32, "hmmt_feb_2026_chat": 32, "math_500_chat": 4, "gpqa_diamond_chat": 8,
+    assert got == {"aime24_chat": 32, "aime25_chat": 32, "aime26_chat": 32, "hmmt_feb_2026_chat": 32, "math_500_chat": 4, "gpqa_diamond_chat": 10,
                    "mmlu_pro_chat": 1, "ifeval_chat": 1, "ifbench_chat": 1}, got
     assert {t.generation_size for t in tasks.values()} == {32768} and all(not t.stop_sequence for t in tasks.values())
 
