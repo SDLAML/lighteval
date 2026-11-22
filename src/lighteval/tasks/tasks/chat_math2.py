@@ -231,7 +231,7 @@ def _build_tasks():
             few_shots_select=None,
             generation_size=BUDGET,
             stop_sequence=[],
-            metrics=[chat_math_metric(1)],
+            metrics=[chat_math_metric(8)],      # owner 11-22: 8 samples per problem (IMO-Bench paper arXiv 2511.01846, Table 4: 'Results are averaged over 8 runs')
             version=0,
         )
     )

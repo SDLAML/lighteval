@@ -213,7 +213,10 @@ def test_if_metrics_are_the_base_checkers_made_deterministic():
                                 ("ifbench_chat|0", chat_evals.ifbench_chat_prompt, {"prompt": "Say hi.", "instruction_id_list": ["count:keywords_multiple"],
                                                                                    "kwargs": [{"keyword1": "hi", "keyword2": "a", "keyword3": "b", "keyword4": "c", "keyword5": "d"}]})):
         m = ts[name].metrics[0]
-        assert m.metric_name == names + ["checker_error"] and isinstance(m.sample_level_fn, chat_evals._DeterministicChecks) and m.category.name == "GENERATIVE"
+        fn = m.sample_level_fn          # IFBench: n = 5 samples (owner 11-22) = _SampledChecks around the same deterministic checks
+        det = fn.inner if isinstance(fn, chat_evals._SampledChecks) else fn
+        assert m.metric_name == names + ["checker_error"] and isinstance(det, chat_evals._DeterministicChecks) and m.category.name == "GENERATIVE"
+        assert isinstance(fn, chat_evals._SampledChecks) == (name == "ifbench_chat|0")
         langdetect.DetectorFactory.seed = None
         out = m.sample_level_fn.compute(line_fn(line, name), _resp(""))
         assert out["prompt_level_strict_acc"] == 0 and out["prompt_level_loose_acc"] == 0 and out["inst_level_strict_acc"] == [False], "an empty answer follows nothing"
@@ -236,7 +239,7 @@ def test_default_sample_counts():
     tasks = Registry(tasks="aime24_chat|0,aime25_chat|0,aime26_chat|0,hmmt_feb_2026_chat|0,math_500_chat|0,gpqa_diamond_chat|0,mmlu_pro_chat|0,ifeval_chat|0,ifbench_chat|0").load_tasks()
     got = {k.split("|")[0]: max(t.num_samples) for k, t in tasks.items()}
     assert got == {"aime24_chat": 32, "aime25_chat": 32, "aime26_chat": 32, "hmmt_feb_2026_chat": 32, "math_500_chat": 4, "gpqa_diamond_chat": 10,
-                   "mmlu_pro_chat": 1, "ifeval_chat": 1, "ifbench_chat": 1}, got
+                   "mmlu_pro_chat": 1, "ifeval_chat": 1, "ifbench_chat": 5}, got        # owner 11-22: IFBench 5 (Artificial Analysis repeats), GPQA 10
     assert {t.generation_size for t in tasks.values()} == {32768} and all(not t.stop_sequence for t in tasks.values())
 
 
@@ -473,3 +476,19 @@ if __name__ == "__main__":
                 print(f"ok  {name}")
             except unittest.SkipTest as e:
                 print(f"skip {name}: {e}")
+
+
+def test_ifbench_samples_are_scored_one_by_one_and_averaged():
+    """owner 11-22: IFBench n = 5. Every sample is checked on its own; prompt-level = mean over samples, instruction-level lists joined, checker_error = share."""
+    class Inner:
+        def compute(self, doc, r, **k):
+            ok = r.final_text[0] == "good"
+            return {"prompt_level_strict_acc": int(ok), "inst_level_strict_acc": [ok, ok], "prompt_level_loose_acc": int(ok), "inst_level_loose_acc": [ok, True], "checker_error": 0}
+    doc = Doc(query="q", choices=[""], gold_index=0, task_name="t")
+    s = chat_evals._SampledChecks(Inner(), 4)
+    out = s.compute(doc, _resp("good", "bad", "good", "good"))
+    assert s.num_samples() == 4
+    assert out["prompt_level_strict_acc"] == 0.75 and out["prompt_level_loose_acc"] == 0.75 and out["checker_error"] == 0.0
+    assert out["inst_level_strict_acc"] == [True, True, False, False, True, True, True, True] and len(out["inst_level_loose_acc"]) == 8
+    one = s.compute(doc, _resp("bad"))
+    assert one["prompt_level_strict_acc"] == 0.0 and one["inst_level_strict_acc"] == [False, False], "n = 1 = the single-sample metric"

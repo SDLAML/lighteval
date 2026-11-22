@@ -31,7 +31,7 @@ abstract:
 Instruction prompts, 0-shot, for models used through their chat template (the prompt text is the user message; the template, its system
 prompt and the thinking switch come from the run's model settings). Tasks are named `<name>_chat`; the base twins keep their names.
 The scored text is what follows the LAST </think> (run with --strict-reasoning: an unclosed block gives an empty answer). Samples per prompt:
-AIME / HMMT 32, GPQA-Diamond 10, MATH-500 4, the rest 1 (the task's default; the run's `num_samples` replaces it for the tasks that sample
+AIME / HMMT 32, GPQA-Diamond 10, IFBench 5, MATH-500 4, the rest 1 (the task's default; the run's `num_samples` replaces it for the tasks that sample
 more than once). Token budget: `generation_size` is the default (32,768); runs set gen.max_new_tokens. Metrics: lighteval/metrics/chat_metrics.py
 (math: strict `\\boxed` avg@n, lenient avg@n_lenient, pass@k; multiple choice: anchored `Answer: X` acc, any-letter acc_unanchored, pass@k;
 IFEval / IFBench: the base checkers, strict and loose, prompt and instruction level).
@@ -58,7 +58,7 @@ from functools import partial
 from string import ascii_uppercase
 
 from lighteval.metrics.chat_metrics import chat_choice_metric, chat_math_metric
-from lighteval.metrics.metrics_sample import SampleLevelComputation
+from lighteval.metrics.metrics_sample import SampleLevelComputation, SamplingMetric
 from lighteval.tasks.lighteval_task import LightevalTaskConfig
 from lighteval.tasks.requests import Doc
 
@@ -326,6 +326,43 @@ def _deterministic(metric):
     )
 
 
+class _SampledChecks(SamplingMetric, SampleLevelComputation):
+    """IFBench with n samples per prompt (owner 11-22: n = 5, Artificial Analysis 'Repeats 5'): the deterministic checks of EACH sample, averaged. prompt-level
+    metrics = the mean over the samples; instruction-level lists = the samples' lists joined (the corpus mean over them = the mean over samples, every sample has
+    the same instructions); checker_error = the share of samples whose checker raised. n = 1 gives exactly the single-sample metric."""
+
+    def __init__(self, inner: _DeterministicChecks, n: int):
+        super().__init__()
+        self.inner = inner
+        self.n = n
+
+    def compute(self, doc, model_response, **kwargs):
+        from lighteval.models.model_output import ModelResponse
+
+        texts = list(model_response.final_text)
+        if not texts:
+            raise ValueError("no completion in the model response")
+        per = [self.inner.compute(doc, ModelResponse(text=[t]), **kwargs) for t in texts]
+        out = {}
+        for key in per[0]:
+            vals = [x[key] for x in per]
+            out[key] = [v for lst in vals for v in lst] if isinstance(vals[0], list) else sum(float(v) for v in vals) / len(vals)
+        return out
+
+    def num_samples(self) -> int:
+        return self.n
+
+
+def _sampled(metric, n: int):
+    import dataclasses
+
+    det = _deterministic(metric)
+    return dataclasses.replace(det, sample_level_fn=_SampledChecks(det.sample_level_fn, n))
+
+
+N_IFBENCH = 5           # owner 11-22: Artificial Analysis runs IFBench with 'Repeats 5' (its methodology table); the README asks temperature 0 (one sample)
+
+
 def _if_tasks():
     from lighteval.tasks.tasks.ifbench.main import ifbench_metrics
     from lighteval.tasks.tasks.ifeval.main import ifeval_metrics
@@ -358,7 +395,7 @@ def _if_tasks():
             few_shots_select=None,
             generation_size=BUDGET,
             stop_sequence=[],
-            metrics=[_deterministic(ifbench_metrics)],
+            metrics=[_sampled(ifbench_metrics, N_IFBENCH)],
             version=0,
         ),
     ]
