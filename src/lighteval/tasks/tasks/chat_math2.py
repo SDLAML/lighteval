@@ -88,7 +88,10 @@ def imo_chat_prompt(line, task_name: str = None):
         query=MATH_PROMPT.format(problem=line["Problem"].strip()),
         choices=[_boxed(line["Short Answer"])],
         gold_index=0,
-        specific={"problem_id": line["Problem ID"], "category": line["Category"], "subcategory": line["Subcategory"]},
+        # question / gold: what the judge stage of titan_eval needs (judge-graded since 11-23: the official AnswerAutoGrader prompt compares the final answer with the
+        # golden answer as written, not boxed); the rule-based metric below stays (titan_eval keeps it as avg@n_rule)
+        specific={"problem_id": line["Problem ID"], "category": line["Category"], "subcategory": line["Subcategory"],
+                  "question": line["Problem"].strip(), "gold": line["Short Answer"]},
     )
 
 
@@ -232,7 +235,7 @@ def _build_tasks():
             generation_size=BUDGET,
             stop_sequence=[],
             metrics=[chat_math_metric(8)],      # owner 11-22: 8 samples per problem (IMO-Bench paper arXiv 2511.01846, Table 4: 'Results are averaged over 8 runs')
-            version=0,
+            version=1,                          # 1: doc.specific carries question + gold for the judge stage (11-23); the prompt and the rule metric are unchanged
         )
     )
     for category, (repo, revision, splits) in OMEGA_REPOS.items():

@@ -33,6 +33,7 @@ def test_imo_prompt_is_the_math_500_instruction():
     d = cm2.imo_chat_prompt(line, "imo_answerbench_chat")
     assert d.query == MATH_PROMPT.format(problem="Find $N$.")
     assert d.choices == ["\\boxed{3}"] and d.gold_index == 0 and d.specific["problem_id"] == "imo-bench-algebra-001"
+    assert d.specific["question"] == "Find $N$." and d.specific["gold"] == "$3$"          # the judge stage (titan_eval, 11-23): problem text + the golden answer as written
 
 
 def test_imo_scoring_rules():
