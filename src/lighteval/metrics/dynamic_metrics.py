@@ -294,10 +294,15 @@ class MultilingualExtractiveMatchMetric(SampleLevelComputation):
             )
 
         # We have to use timeout because the sypmy to str conversion can be very slow
+        # titan_eval 11-23: ANY error of this diagnostic copy is caught, not only the timeout: printing a huge extracted expression makes sympy evaluate it
+        # (floor(2025**100/2026) -> PrecisionExhausted), which killed a whole Nemotron IMO-AnswerBench task after 1 h 51 of generation (job 3068284). The
+        # score below never depends on this copy.
         try:
             self.add_to_specifics_with_timeout(doc, extracted_predictions, extracted_golds)
         except TimeoutError:  # noqa: E722
             logger.warning("Timeout when adding extracted predictions and golds to specific")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not add the extracted predictions and golds to specific (%s: %s); the score is unaffected", type(e).__name__, str(e)[:200])
 
         return self.aggregation_function(
             [
