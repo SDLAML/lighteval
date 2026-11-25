@@ -1162,7 +1162,16 @@ def prepare(lengths=LENGTHS, names=None, force: bool = False) -> list[tuple[int,
 def _load_tokenizer(tokenizer_path: str):
     from transformers import AutoTokenizer
 
-    return AutoTokenizer.from_pretrained(tokenizer_path, trust_remote_code=True)
+    tok = AutoTokenizer.from_pretrained(tokenizer_path, trust_remote_code=True)
+    if type(tok).__name__ == "MistralCommonBackend":
+        # 11-25 Ministral-3-3B-Base-2512: transformers loads Mistral's own backend (mistral-common), which has no offset mapping (cut_context needs it). The repo's
+        # tokenizer.json is the same tokenizer: loaded as a fast tokenizer it gives identical ids (checked on English / German / CJK / Cyrillic / Arabic / code texts).
+        import os
+
+        from transformers import PreTrainedTokenizerFast
+
+        tok = PreTrainedTokenizerFast(tokenizer_file=os.path.join(tokenizer_path, "tokenizer.json"))
+    return tok
 
 
 def encode_lengths(tok, texts: list[str]) -> list[int]:
