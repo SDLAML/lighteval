@@ -698,12 +698,15 @@ class VLLMModel(LightevalModel):
             # Left truncate the inputs to the maximum length; the tokens cut are counted per request (context + choice)
             truncated_tokens = [0] * len(inputs)
             if self.max_length:  # can be None if the model is initialized with ray
-                truncated_tokens = [max(0, len(input) - self.max_length) for input in inputs]
-                inputs = [input[-self.max_length :] for input in inputs]
+                # max_length - 1: the request asks for one output token (max_tokens=1, prompt_logprobs) and vLLM refuses prompt + 1 > max_model_len (11-26: OpenEuroLLM-Prelude-9B,
+                # context 4,096, 5-shot MC prompts cut to exactly 4,096 -> VLLMValidationError, job 3101404); a prompt that fits is untouched
+                keep = self.max_length - 1
+                truncated_tokens = [max(0, len(input) - keep) for input in inputs]
+                inputs = [input[-keep:] for input in inputs]
                 if any(truncated_tokens):
                     logger.warning(
                         f"{sum(1 for n in truncated_tokens if n > 0)} of {len(inputs)} requests are longer than "
-                        f"{self.max_length=} tokens and were truncated from the left (up to {max(truncated_tokens)} tokens cut)."
+                        f"{self.max_length=} - 1 tokens and were truncated from the left (up to {max(truncated_tokens)} tokens cut)."
                     )
             outputs = self._generate(
                 inputs, generate=False, keep_last=[len(continuation) for continuation in tokenized_continuations_batch]

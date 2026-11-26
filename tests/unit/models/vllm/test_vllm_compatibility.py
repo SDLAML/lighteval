@@ -291,6 +291,22 @@ with patch.object(imports, "is_package_available", side_effect=lambda p: False i
         self.assertEqual(responses[0].argmax_logits_eq_gold, [True, False])
         self.assertTrue(model.model.generate.call_args.kwargs["sampling_params"].skip_reading_prefix_cache)
 
+    def test_multiple_choice_prompts_leave_room_for_the_one_output_token(self):
+        """11-26 (OpenEuroLLM-Prelude-9B, context 4,096): a too-long MC request is cut from the left to max_length - 1 tokens (vLLM refuses prompt + 1 > max_model_len)."""
+        model = self.make_model()
+        model._max_length = 8
+        model.pairwise_tokenization = False
+        model.tok_encode_pair = Mock(return_value=([list(range(10, 20)), [1]], [[2], [4]]))
+        seen = {}
+
+        def generate(prompts, sampling_params, **kwargs):
+            seen["lens"] = [len(p["prompt_token_ids"]) if isinstance(p, dict) else len(getattr(p, "prompt_token_ids", p)) for p in prompts]
+            return [SimpleNamespace(prompt_logprobs=[None] * (n - 1) + [{t: Logprob(-0.1, rank=1)}]) for n, t in zip(seen["lens"], (2, 4))]
+
+        model.model.generate.side_effect = generate
+        model._loglikelihood_tokens([Doc(query="Question", choices=["A", "B"], gold_index=0)])
+        self.assertEqual(seen["lens"], [7, 2], "11 tokens cut to max_length - 1 = 7; a short request untouched")
+
     def test_greedy_multiple_samples_are_rejected(self):
         model = self.make_model()
         with self.assertRaisesRegex(ValueError, "num_samples > 1"):
