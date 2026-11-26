@@ -489,11 +489,13 @@ class VLLMModel(LightevalModel):
                 )
             else:
                 limits = [self.max_length - (b or 0) for b in budgets]
-                if any(lim < 0 for lim, sk in zip(limits, skip) if not sk):
+                # <= 0 (11-26): a limit of 0 cut every prompt to NOTHING and vLLM refused the empty prompts ("The decoder prompt cannot be empty"), after which the job hung to
+                # its time limit (OpenEuroLLM-Prelude-9B, context 4,096, BeyondBench 4,096 new tokens, job 3101425): fail at once instead
+                if any(lim <= 0 for lim, sk in zip(limits, skip) if not sk):
                     logger.critical(
-                        f"max_prompt_size={min(limits)} is less than 0, either reduce the max_new_tokens or increase model max length."
+                        f"max_prompt_size={min(limits)} leaves no room for the prompt (max_length {self.max_length} - max_new_tokens), either reduce the max_new_tokens or increase model max length."
                     )
-                    raise ValueError("Context size is less than 0.")
+                    raise ValueError("Context size is less than or equal to 0: the answer budget fills the whole context.")
                 for i, token_ids in enumerate(inputs):
                     if len(token_ids) > limits[i]:
                         truncated_tokens[i] = len(token_ids) - limits[i]
