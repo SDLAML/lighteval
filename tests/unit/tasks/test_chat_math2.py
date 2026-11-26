@@ -82,6 +82,20 @@ def test_mmlu_prox_scoring_is_the_anchored_letter():
     assert m.compute(d, _resp("<think>r</think>\n\nAnswer: B or C"))["acc"] == 0.0
 
 
+def test_mmlu_prox_reads_the_localised_answer_words():
+    """owner 11-26: MMLU-ProX also reads "<Answer>: X" in the question's language (simple-evals words + the benchmark's own template words), letters A-J; MMMLU (A-D) unchanged."""
+    from lighteval.metrics.chat_metrics import _PROX_WORDS, anchored_letter
+    t = next(t for t in cm2.TASKS_TABLE if t.name == "mmlu_prox_lite_chat:de")
+    m = t.metrics[0].sample_level_fn
+    d = Doc(query="q", choices=list("ABCDEFGHIJ"), gold_index=7, task_name="t")
+    for text in ("<think>r</think>\n\nAntwort: H", "<think>r</think>\n\nR\u00e9ponse : H", "<think>r</think>\n\n\u89e3\u7b54\uff1aH", "<think>r</think>\n\n\u041e\u0442\u0432\u0435\u0442: H"):
+        assert m.compute(d, _resp(text))["acc"] == 1.0, text
+    assert m.compute(d, _resp("<think>r</think>\n\nAntwort: H or C"))["acc"] == 0.0, "a hedge stays wrong"
+    assert t.version == 2 and len(_PROX_WORDS) == 26
+    assert anchored_letter("Antwort: H", 10) is None and anchored_letter("Antwort: H", 10, True) is None, "plain / MMMLU readers unchanged"
+    assert anchored_letter("Antwort: C", 4, True) == "C"
+
+
 def test_omega_buckets_are_the_full_test_splits():
     assert {c: len(v) for c, v in cm2.OMEGA_SUBSETS.items()} == {"explorative": 41, "compositional": 7, "transformative": 7}
     assert all(len(set(v)) == len(v) for v in cm2.OMEGA_SUBSETS.values())

@@ -205,8 +205,10 @@ def mmlu_prox_tasks(prefix: str, seed_name: str, repo: str, revision: str) -> li
             generation_size=BUDGET,
             stop_sequence=[],
             hf_filter=subset_filter(f"{SEED}:{seed_name}:{lang}", _prox_key, ["test"]),
-            metrics=[chat_choice_metric(1)],
-            version=1,  # 0 -> 1 (owner 11-16, A2): the shared letter reader normalises markup first (chat_metrics.normalize_response)
+            metrics=[chat_choice_metric(1, localized="prox")],
+            # 0 -> 1 (owner 11-16, A2): the shared letter reader normalises markup first (chat_metrics.normalize_response); 1 -> 2 (owner 11-26): the localised "Answer" words
+            # of simple-evals and of MMLU-ProX's own templates are read too (chat_metrics._PROX_WORDS; "Antwort: H")
+            version=2,
         )
         for lang in MMLU_PROX_LANGS
     ]

@@ -138,15 +138,27 @@ _ANSWER_LOCAL = re.compile(
 )
 _LOCAL_LETTER = {"\u0623": "A", "\u0628": "B", "\u062c": "C", "\u062f": "D", "\u0985": "A", "\u09ac": "B", "\u09a1": "C", "\u09a2": "D", "\uff21": "A", "\uff22": "B", "\uff23": "C", "\uff24": "D"}
 
+# MMLU-ProX (owner 11-26 "both make sense to me"; `localized="prox"`, the mmlu_prox_chat / mmlu_prox_lite_chat tasks): the same rule with the benchmark's OWN word for "Answer" in each of its
+# 28 non-English languages added to simple-evals' words: element 2 ("<Answer>: Let's think step by step.") of every language of the MMLU-ProX authors' templates, lm-evaluation-harness
+# lm_eval/tasks/mmlu_prox/lang_libs.py @ d6de8164 (26 words: hi / mr / ne share उत्तर), and the option letters A-J (up to 10 options; fullwidth Ａ-Ｊ as simple-evals maps fullwidth A-D).
+# Stored Nemotron-3-Nano MMLU-ProX-Lite (review 11-26): 8,523 of 14,987 answers end "Antwort: H" / "Réponse : X" / "解答：X" (acc 0.184, any-letter 0.562, card 59.5).
+_PROX_WORDS = ['回答', '答案', '답변', 'Réponse', 'Antwort', 'Respuesta', 'Resposta', 'Impendulo', 'Jibu', 'Tontu', 'Ìdáhùn', 'คำตอบ', 'الإجابة', 'उत्तर', 'উত্তর', 'Antwoord', 'సమాధానం', 'جواب', 'Ответ', 'Jawaban', 'Trả lời', 'Odpověď', 'Válasz', 'Risposta', 'Odgovor', 'Відповідь']
+_ANSWER_LOCAL_PROX = re.compile(
+    r"(?i:" + "|".join(re.escape(w) for w in sorted(set(_LOCAL_WORDS) | set(_PROX_WORDS), key=len, reverse=True)) + r")[ \t]*[:\uff1a]?[ \t]*(?:\*\*)?[ \t]*[\(\[]?[ \t]*"
+    r"([A-J\u0623\u0628\u062c\u062f\u0985\u09ac\u09a1\u09a2\uff21-\uff2a])(?![A-Za-z0-9])"
+)
+_LOCAL_LETTER_PROX = {**_LOCAL_LETTER, **{chr(0xFF21 + i): "ABCDEFGHIJ"[i] for i in range(10)}}
 
-def anchored_letter(pred: str, n_options: int, localized: bool = False) -> str | None:
+
+def anchored_letter(pred: str, n_options: int, localized: bool | str = False) -> str | None:
     """The letter of the LAST anchored answer in `pred` ("Answer: X" and its variants, see _ANSWER), None when there is none, when it is a hedge (a second letter
     follows it, see _HEDGE) or when it is not one of the n options. The text is first normalised as simple-evals does (`normalize_response`: bold markers, `$`, `\\(`,
     `\\boxed`, `\\text`, `{` removed), so "**Answer:** **B**" and "Answer: \\(\\boxed{I}\\)" are read; the last-match and the hedge rule are applied to the normalised text."""
     pred = normalize_response(pred)
     found = [(m.start(), None if _HEDGE.match(pred, m.end()) else m.group(1)) for m in _ANSWER.finditer(pred)]
-    if localized:       # `Answer:` and the localised words are one family: the LAST anchor of either kind is the answer
-        found += [(m.start(), None if _HEDGE.match(pred, m.end()) else _LOCAL_LETTER.get(m.group(1), m.group(1))) for m in _ANSWER_LOCAL.finditer(pred)]
+    if localized:       # `Answer:` and the localised words are one family: the LAST anchor of either kind is the answer (True: MMMLU, simple-evals words, A-D; "prox": MMLU-ProX)
+        rx, letters = (_ANSWER_LOCAL_PROX, _LOCAL_LETTER_PROX) if localized == "prox" else (_ANSWER_LOCAL, _LOCAL_LETTER)
+        found += [(m.start(), None if _HEDGE.match(pred, m.end()) else letters.get(m.group(1), m.group(1))) for m in rx.finditer(pred)]
     last = max(found, key=lambda t: t[0])[1] if found else None
     if last is None or ascii_uppercase.index(last) >= n_options:
         return None
@@ -182,7 +194,7 @@ def _math_scores(extractor: MultilingualExtractiveMatchMetric) -> Callable[[Doc,
     return score
 
 
-def _choice_scores(unanchored: MultilingualExtractiveMatchMetric, localized: bool = False) -> Callable[[Doc, str], dict[str, float]]:
+def _choice_scores(unanchored: MultilingualExtractiveMatchMetric, localized: bool | str = False) -> Callable[[Doc, str], dict[str, float]]:
     def score(doc: Doc, pred: str) -> dict[str, float]:
         if not pred or not pred.strip():
             return {"acc": 0.0, "acc_unanchored": 0.0}
@@ -275,6 +287,6 @@ def chat_piqa_metric(n: int) -> SampleLevelMetricGrouping:
     return _grouping(n, s, ("acc", "acc_anchored", "acc_unanchored"))
 
 
-def chat_choice_metric(n: int, localized: bool = False) -> SampleLevelMetricGrouping:
-    """acc (anchored letter), acc_unanchored (any letter: diagnostic), pass@k over the anchored scores. n = default samples. `localized`: also read the localised answer words (MMMLU)."""
+def chat_choice_metric(n: int, localized: bool | str = False) -> SampleLevelMetricGrouping:
+    """acc (anchored letter), acc_unanchored (any letter: diagnostic), pass@k over the anchored scores. n = default samples. `localized`: also read the localised answer words (True: MMMLU; "prox": MMLU-ProX, see _PROX_WORDS)."""
     return _grouping(n, _choice_scores(_letters_extractor(), localized), ("acc", "acc_unanchored"))
