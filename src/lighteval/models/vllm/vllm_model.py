@@ -244,8 +244,8 @@ class VLLMModelConfig(ModelConfig):
     error_on_prompt_truncation: bool = False  # chat templates: a prompt that does not fit max_model_length - max_new_tokens is an error (cutting the left end would cut the template head)
     enforce_eager: bool = False  # Whether to enforce eager execution mode in vllm
     distributed_backend: str = "mp"  # Backend for data parallelism: "mp" (multiprocessing, default) or "ray" (needs ray installed)
-    tokenizer_mode: str = "auto"  # titan_eval: vLLM tokenizer mode of the engine AND of lighteval's own tokenizer ("auto" = upstream; "hf" for Mistral-format
-    # checkpoints whose vLLM "auto" tokenizer is a MistralTokenizer without eos_token, e.g. Ministral 3: its tokenizer.json gives the same ids)
+    tokenizer_mode: str = "auto"  # titan_eval: vLLM tokenizer mode of lighteval's OWN tokenizer only ("auto" = upstream; "hf" for Mistral-format checkpoints
+    # whose "auto" tokenizer is a MistralTokenizer without eos_token, e.g. Ministral 3). The ENGINE keeps vLLM's auto (Ministral 3 refuses anything but mistral).
 
 
 @requires("vllm")
@@ -356,7 +356,6 @@ class VLLMModel(LightevalModel):
             "max_num_seqs": int(config.max_num_seqs),
             "max_num_batched_tokens": int(config.max_num_batched_tokens),
             "enforce_eager": config.enforce_eager,
-            "tokenizer_mode": config.tokenizer_mode,
         }
 
         # Transformers 5 changes Granite layer names and nests OLMo 3 RoPE
@@ -792,7 +791,6 @@ class AsyncVLLMModel(VLLMModel):
             "max_num_seqs": int(config.max_num_seqs),
             "max_num_batched_tokens": int(config.max_num_batched_tokens),
             "enforce_eager": config.enforce_eager,
-            "tokenizer_mode": config.tokenizer_mode,
         }
 
         if config.data_parallel_size > 1:
