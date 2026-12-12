@@ -479,6 +479,33 @@ class VLLMModel(LightevalModel):
             # answer budget was computed from it with margin 0: checked before any request is sent (a mismatch would shift the budget) and again on the prompt ids vLLM returns.
             self._check_exact_counts(split, [len(ids) for ids in inputs], skip, "the prompts about to be sent")
 
+            # titan_eval (owner 12-12 "if these model does not support that long context, it should be 0"): a CHAT run (error_on_prompt_truncation) never cuts a prompt; a doc whose
+            # prompt + answer budget does not fit the context gets the OLMES rule of `over_context: zero` (answer_fit.fit_answer, margin 0, floor min(1,024, budget)): a smaller cap
+            # when context - prompt >= floor (reduced_budget), else no request and score 0 kept in N (over_context). Marked in doc.specific like the long-context tasks, so the
+            # details / judge / cap analysis count them. Docs that fit are untouched (every chat result so far had none: they raised below).
+            if self.max_length is not None and self.config.error_on_prompt_truncation:
+                from lighteval.tasks.answer_fit import fit_answer, mark
+
+                for i, doc in enumerate(split):
+                    if skip[i]:
+                        continue
+                    task_budget = int(budgets[i]) if budgets[i] else self.max_length
+                    if len(inputs[i]) + task_budget <= self.max_length:
+                        continue
+                    fit = fit_answer(len(inputs[i]), task_budget, min(1024, task_budget), ctx=self.max_length)
+                    if not isinstance(doc.specific, dict):
+                        doc.specific = {}
+                    mark(doc.specific, fit)
+                    doc.specific["prompt_tokens_over"] = len(inputs[i])
+                    if fit["over_context"]:
+                        skip[i] = True
+                    else:
+                        budgets[i] = own[i] = fit["answer_budget"]
+                n_over = sum(1 for d in split if isinstance(d.specific, dict) and d.specific.get("prompt_tokens_over") and d.specific.get("over_context"))
+                n_red = sum(1 for d in split if isinstance(d.specific, dict) and d.specific.get("prompt_tokens_over") and d.specific.get("reduced_budget"))
+                if n_over or n_red:
+                    logger.warning(f"{n_over} of {len(inputs)} prompts do not fit the context {self.max_length} (not generated, scored 0) and {n_red} got a smaller answer budget")
+
             # Left truncate EVERY prompt to the maximum length (room for its max_new_tokens kept). The number of tokens cut
             # from each prompt is recorded per request in ModelResponse.truncated_tokens_count (0 = not truncated).
             # (Until now only the first prompt of the split was checked and nothing was recorded.)
@@ -497,6 +524,8 @@ class VLLMModel(LightevalModel):
                     )
                     raise ValueError("Context size is less than or equal to 0: the answer budget fills the whole context.")
                 for i, token_ids in enumerate(inputs):
+                    if skip[i]:                 # not generated (no request): nothing to cut (12-12: an over-context chat prompt keeps its full length here)
+                        continue
                     if len(token_ids) > limits[i]:
                         truncated_tokens[i] = len(token_ids) - limits[i]
                         inputs[i] = token_ids[truncated_tokens[i] :]
