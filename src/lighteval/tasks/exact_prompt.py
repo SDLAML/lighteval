@@ -27,7 +27,7 @@ KEY = "exact_prompt_tokens"                   # doc.specific: the exact count th
 COUNT_CHUNK_CHARS = 16_000_000                # prompts counted in one batch call: up to this many characters (~5M tokens), so the list of ids stays small
 
 # what a chat run does when the run exports no render settings: the tokenizer's own chat template, nothing extra, no special tokens added (VLLMModelConfig of a chat run: add_special_tokens False)
-RENDER_DEFAULTS = {"chat_template": None, "chat_template_kwargs": {}, "system_prompt": None, "add_special_tokens": False, "trust_remote_code": False}
+RENDER_DEFAULTS = {"chat_template": None, "chat_template_kwargs": {}, "system_prompt": None, "add_special_tokens": False, "trust_remote_code": False, "tokenizer_mode": None}
 
 
 def render_settings() -> dict | None:
@@ -50,7 +50,11 @@ def load_tokenizer(settings: dict):
     replacing the tokenizer's own when the run has one."""
     from transformers import AutoTokenizer
 
-    tok = AutoTokenizer.from_pretrained(settings["tokenizer"], trust_remote_code=bool(settings["trust_remote_code"]))
+    kw = {}
+    if settings.get("tokenizer_mode") == "hf" and os.path.exists(os.path.join(settings["tokenizer"], "tekken.json")):
+        kw["mistral_format"] = False      # 12-19: as vLLM's get_tokenizer(tokenizer_mode="hf") (the model's own tokenizer here): plain AutoTokenizer on a Mistral-format folder returns
+                                          # MistralCommonBackend, whose render left out the template's default system prompt (Ministral-3 chat_long: counted 532 tokens fewer, 3233883)
+    tok = AutoTokenizer.from_pretrained(settings["tokenizer"], trust_remote_code=bool(settings["trust_remote_code"]), **kw)
     if settings["chat_template"]:
         with open(settings["chat_template"], encoding="utf-8") as f:
             tok.chat_template = f.read()
