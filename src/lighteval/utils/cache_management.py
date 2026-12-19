@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable, List, Set, Tuple, Union
 
 import pandas as pd
-from datasets import Dataset, load_dataset
+from datasets import Dataset
 
 from lighteval.models.abstract_model import ModelConfig
 from lighteval.models.model_output import ModelResponse
@@ -43,6 +43,29 @@ from lighteval.utils.utils import as_list
 logger = logging.getLogger(__name__)
 
 DISABLE_CACHING = os.getenv("LIGHTEVAL_DISABLE_PREDICTION_CACHE", "0").lower() in ("1", "true", "yes")
+RESUME_CHUNK_ENV = "LIGHTEVAL_RESUME_CHUNK"  # titan_eval --resume: store the cache every N samples (unset / 0 = one store at the end, as upstream)
+
+
+def _read_rows(cache_file: Path) -> list[dict]:
+    """The rows of a cache file, read with pyarrow (titan_eval 12-19: `load_dataset("parquet", ...)` built a copy in the HF datasets cache on EVERY read;
+    with a store per chunk (resume) that is one growing copy per chunk)."""
+    import pyarrow.parquet as pq
+
+    return pq.read_table(str(cache_file)).to_pylist()
+
+
+def _read_frame(cache_file: Path) -> pd.DataFrame:
+    import pyarrow.parquet as pq
+
+    return pq.read_table(str(cache_file)).to_pandas()
+
+
+def resume_chunk() -> int:
+    """N of LIGHTEVAL_RESUME_CHUNK (0 when unset or not a positive integer)."""
+    try:
+        return max(0, int(os.getenv(RESUME_CHUNK_ENV, "0") or 0))
+    except ValueError:
+        return 0
 
 
 @dataclass
@@ -128,7 +151,7 @@ class SampleCache:
                 sampling_method = SamplingMethod[cache_file.stem]  # removes the file extension
                 task_id = TaskID(task_name, task_hash, sampling_method)
 
-                full_dataset = load_dataset("parquet", data_files=str(cache_file), split="train")
+                full_dataset = _read_rows(cache_file)
                 sample_ids = []
                 for row in full_dataset:
                     try:
@@ -295,8 +318,7 @@ class SampleCache:
                 continue
             cache_file = self.get_cache_path(task_id)
             try:
-                dataset = load_dataset("parquet", data_files=str(cache_file), split="train")
-                dataset_df = dataset.to_pandas().set_index("sample_id")
+                dataset_df = _read_frame(cache_file).set_index("sample_id")
                 task_datasets[task_id] = dataset_df
             except Exception as e:
                 logger.warning(f"Error loading prediction cache for {str(task_id)}: {e}")
@@ -343,8 +365,7 @@ class SampleCache:
             existing_samples = {}
             if cache_file.exists():
                 try:
-                    existing_dataset = load_dataset("parquet", data_files=str(cache_file), split="train")
-                    existing_data = existing_dataset.to_list()
+                    existing_data = _read_rows(cache_file)
                 except KeyError:
                     logger.info(f"No data was cached for {str(task_id)}")
                 except Exception as e:
@@ -361,9 +382,12 @@ class SampleCache:
             new_data = [row for row in task_data if (row["sample_id"], sampling_method) not in existing_samples]
             all_samples = existing_data + new_data
 
-            # Save updated dataset
+            # Save updated dataset. Atomic (titan_eval 12-19): written to a temporary file and renamed, so a job killed while writing (resume: a store per
+            # chunk) leaves the previous complete file, never a broken one that would make the next run drop every cached sample.
             dataset = Dataset.from_list(all_samples)
-            dataset.to_parquet(str(cache_file))
+            tmp_file = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.tmp")
+            dataset.to_parquet(str(tmp_file))
+            os.replace(tmp_file, cache_file)
 
             logger.info(f"Cached {len(all_samples)} samples of {str(task_id)} at {str(cache_file)}.")
 
@@ -426,15 +450,29 @@ def cached(sampling_method: SamplingMethod = None):  # noqa C901
                 logger.info(
                     f"Cache: Starting to process {len(docs_not_cached)}/{len(docs)} samples (not found in cache) for tasks {','.join(str(t) for t in tasks_needing_sample_processing)}"
                 )
-                new_results = func(self, docs_not_cached, *args, **kwargs)
+                chunk = resume_chunk()
+                if chunk and len(docs_not_cached) > chunk:
+                    # titan_eval --resume (owner 12-19): generate in chunks and store each chunk at once, so a job killed by its time limit keeps every
+                    # finished chunk and the next run (same cache dir) generates only the rest. Same answers as one call: each sample is generated on
+                    # its own (no cross-sample state); only the engine's batch is smaller.
+                    n_chunks = (len(docs_not_cached) + chunk - 1) // chunk
+                    for i in range(0, len(docs_not_cached), chunk):
+                        part = docs_not_cached[i : i + chunk]
+                        part_results = func(self, part, *args, **kwargs)
+                        cache.cache_samples(docs=part, results=part_results, task_ids=task_ids, sampling_method=sampling_method)
+                        logger.info(
+                            f"Cache: chunk {i // chunk + 1}/{n_chunks} stored ({min(i + chunk, len(docs_not_cached))}/{len(docs_not_cached)} samples)"
+                        )
+                else:
+                    new_results = func(self, docs_not_cached, *args, **kwargs)
 
-                # Store new results in file cache
-                cache.cache_samples(
-                    docs=docs_not_cached,
-                    results=new_results,
-                    task_ids=task_ids,
-                    sampling_method=sampling_method,
-                )
+                    # Store new results in file cache
+                    cache.cache_samples(
+                        docs=docs_not_cached,
+                        results=new_results,
+                        task_ids=task_ids,
+                        sampling_method=sampling_method,
+                    )
 
             # 3) Create final results by pulling from newly saved file cache
             final_cached_results = cache.get_samples_from_cache(docs, task_ids, sampling_method)

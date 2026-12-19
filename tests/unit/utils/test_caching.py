@@ -128,6 +128,90 @@ class TestSampleCacheFilesystem:
         assert list(cache_root.rglob("*.parquet"))
         assert list(checkpoint_dir.iterdir()) == []
 
+    def test_resume_chunks_keep_finished_samples_after_a_kill(self, tmp_path, monkeypatch):
+        """titan_eval --resume (owner 12-19): LIGHTEVAL_RESUME_CHUNK=N stores every N samples; a run killed in chunk 3 keeps chunks 1-2, the
+        next run generates only the rest, and the answers are the ones one uninterrupted call gives (same order, same objects)."""
+        monkeypatch.setenv(cache_management.RESUME_CHUNK_ENV, "2")
+        config = ModelConfig(model_name=str(tmp_path / "model"), cache_dir=str(tmp_path / "cache"))
+        docs = [Doc(id=str(i), task_name="resume_test", query=f"q{i}", choices=["a"], gold_index=0) for i in range(5)]
+        answer = {d.id: ModelResponse(text=[f"answer {d.id}"], output_tokens=[[int(d.id)]]) for d in docs}
+        calls, kill_at = [], {"call": 3}
+
+        @cache_management.cached(SamplingMethod.GENERATIVE)
+        def generate(model, docs):
+            calls.append([d.id for d in docs])
+            if len(calls) == kill_at["call"]:
+                raise KeyboardInterrupt("time limit")      # the job is killed while generating chunk 3
+            return [answer[d.id] for d in docs]
+
+        model = SimpleNamespace(_cache=SampleCache(config))
+        with pytest.raises(KeyboardInterrupt):
+            generate(model, docs)
+        assert calls == [["0", "1"], ["2", "3"], ["4"]]
+
+        kill_at["call"] = -1
+        model._cache = SampleCache(config)                   # the next job: a fresh process, same cache folder
+        got = generate(model, docs)
+        assert calls[3:] == [["4"]], "only the unfinished chunk is generated again"
+        assert [r.text for r in got] == [answer[d.id].text for d in docs]
+        assert [r.output_tokens for r in got] == [answer[d.id].output_tokens for d in docs]
+
+        model._cache = SampleCache(config)                   # a third run: everything comes from the cache
+        assert [r.text for r in generate(model, docs)] == [answer[d.id].text for d in docs] and len(calls) == 4
+
+    def test_store_is_atomic_and_reads_skip_the_hf_datasets_cache(self, tmp_path, monkeypatch):
+        """A kill while a chunk is written leaves the previous complete file (not a broken one that drops every cached sample); the cache files are read
+        with pyarrow, never through `datasets.load_dataset` (which wrote a copy into the HF datasets cache on each read)."""
+        import datasets
+
+        monkeypatch.setenv(cache_management.RESUME_CHUNK_ENV, "2")
+        monkeypatch.setattr(datasets, "load_dataset", Mock(side_effect=AssertionError("load_dataset must not be used")))
+        config = ModelConfig(model_name=str(tmp_path / "model"), cache_dir=str(tmp_path / "cache"))
+        docs = [Doc(id=str(i), task_name="atomic_test", query=f"q{i}", choices=["a"], gold_index=0) for i in range(4)]
+
+        @cache_management.cached(SamplingMethod.GENERATIVE)
+        def generate(model, docs):
+            return [ModelResponse(text=[d.id]) for d in docs]
+
+        model = SimpleNamespace(_cache=SampleCache(config))
+        real_to_parquet = cache_management.Dataset.to_parquet
+        writes = {"n": 0}
+
+        def dying_to_parquet(self, path, *a, **k):
+            writes["n"] += 1
+            if writes["n"] == 2:                               # the second chunk's store: half a file, then the job dies
+                open(path, "wb").write(b"PAR1 broken")
+                raise KeyboardInterrupt("time limit")
+            return real_to_parquet(self, path, *a, **k)
+
+        monkeypatch.setattr(cache_management.Dataset, "to_parquet", dying_to_parquet)
+        with pytest.raises(KeyboardInterrupt):
+            generate(model, docs)
+        monkeypatch.setattr(cache_management.Dataset, "to_parquet", real_to_parquet)
+        files = list((tmp_path / "cache").rglob("*.parquet"))
+        assert len(files) == 1 and not files[0].name.startswith(".")
+        fresh = SampleCache(config)
+        assert sorted(next(iter(fresh.existing_indices.values()))) == ["0", "1"], "chunk 1 survives the kill during chunk 2's store"
+        model._cache = fresh
+        assert [r.text for r in generate(model, docs)] == [["0"], ["1"], ["2"], ["3"]]
+
+    def test_no_resume_chunk_is_one_call_as_before(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(cache_management.RESUME_CHUNK_ENV, raising=False)
+        config = ModelConfig(model_name=str(tmp_path / "model"), cache_dir=str(tmp_path / "cache"))
+        docs = [Doc(id=str(i), task_name="resume_test", query=f"q{i}", choices=["a"], gold_index=0) for i in range(5)]
+        calls = []
+
+        @cache_management.cached(SamplingMethod.GENERATIVE)
+        def generate(model, docs):
+            calls.append(len(docs))
+            return [ModelResponse(text=[d.id]) for d in docs]
+
+        generate(SimpleNamespace(_cache=SampleCache(config)), docs)
+        assert calls == [5]
+        for bad in ("abc", "-3", "0", ""):
+            monkeypatch.setenv(cache_management.RESUME_CHUNK_ENV, bad)
+            assert cache_management.resume_chunk() == 0
+
 
 class TestCaching(unittest.TestCase):
     def setUp(self):
